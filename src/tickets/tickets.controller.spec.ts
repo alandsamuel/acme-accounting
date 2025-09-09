@@ -25,8 +25,7 @@ describe('TicketsController', () => {
   it('should be defined', async () => {
     expect(controller).toBeDefined();
 
-    const res = await controller.findAll();
-    console.log(res);
+    await controller.findAll();
   });
 
   describe('create', () => {
@@ -223,6 +222,106 @@ describe('TicketsController', () => {
         ).rejects.toEqual(
           new ConflictException(
             `Multiple users with role director. Cannot create a ticket`,
+          ),
+        );
+      });
+    });
+
+    describe('strikeOff', () => {
+      it('creates strikeOff ticket', async () => {
+        const company = await Company.create({ name: 'test' });
+        const user = await User.create({
+          name: 'Test User',
+          role: UserRole.director,
+          companyId: company.id,
+        });
+
+        const ticket = await controller.create({
+          companyId: company.id,
+          type: TicketType.strikeOff,
+        });
+
+        expect(ticket.category).toBe(TicketCategory.management);
+        expect(ticket.assigneeId).toBe(user.id);
+        expect(ticket.status).toBe(TicketStatus.open);
+      });
+
+      it('resolve all remaining ticket if strikeOff created', async () => {
+        const company = await Company.create({ name: 'test' });
+        const director = await User.create({
+          name: 'Test User',
+          role: UserRole.director,
+          companyId: company.id,
+        });
+        await User.create({
+          name: 'Test User',
+          role: UserRole.corporateSecretary,
+          companyId: company.id,
+        });
+        await User.create({
+          name: 'Test User',
+          role: UserRole.accountant,
+          companyId: company.id,
+        });
+
+        await controller.create({
+          companyId: company.id,
+          type: TicketType.managementReport,
+        });
+        await controller.create({
+          companyId: company.id,
+          type: TicketType.strikeOff,
+        });
+        const newTicket = await controller.findAll();
+
+        const managementReportTicket = newTicket.find(
+          (ticket) => ticket.type === TicketType.managementReport,
+        );
+        const strikeOffTicket = newTicket.find(
+          (ticket) => ticket.type === TicketType.strikeOff,
+        );
+
+        expect(managementReportTicket?.status).toBe(TicketStatus.resolved);
+        expect(strikeOffTicket?.category).toBe(TicketCategory.management);
+        expect(strikeOffTicket?.assigneeId).toBe(director.id);
+        expect(strikeOffTicket?.status).toBe(TicketStatus.open);
+      });
+
+      it('if there are multiple directors, throw', async () => {
+        const company = await Company.create({ name: 'test' });
+        await User.create({
+          name: 'Test User',
+          role: UserRole.director,
+          companyId: company.id,
+        });
+        await User.create({
+          name: 'Test User',
+          role: UserRole.director,
+          companyId: company.id,
+        });
+
+        await expect(
+          controller.create({
+            companyId: company.id,
+            type: TicketType.strikeOff,
+          }),
+        ).rejects.toEqual(
+          new ConflictException(
+            `Multiple users with role director. Cannot create a ticket`,
+          ),
+        );
+      });
+
+      it('if there is no director, throw', async () => {
+        const company = await Company.create({ name: 'test' });
+        await expect(
+          controller.create({
+            companyId: company.id,
+            type: TicketType.strikeOff,
+          }),
+        ).rejects.toEqual(
+          new ConflictException(
+            `Cannot find user with role director to create a ticket`,
           ),
         );
       });

@@ -62,6 +62,10 @@ export class TicketsController {
         category = TicketCategory.corporate;
         userRole = [UserRole.corporateSecretary, UserRole.director];
         break;
+      case TicketType.strikeOff:
+        category = TicketCategory.management;
+        userRole = [UserRole.director];
+        break;
       default:
         throw new BadRequestException(`Invalid ticket type`);
     }
@@ -94,8 +98,24 @@ export class TicketsController {
           throw new ConflictException(
             `Cannot find user with role ${UserRole.accountant.toString()} to create a ticket`,
           );
-
         assignee = accountant[0];
+        break;
+      case TicketType.strikeOff:
+        if (director.length === 0)
+          throw new ConflictException(
+            `Cannot find user with role ${UserRole.director.toString()} to create a ticket`,
+          );
+        if (director.length > 1)
+          throw new ConflictException(
+            `Multiple users with role ${UserRole.director.toString()}. Cannot create a ticket`,
+          );
+        assignee = director[0];
+
+        await Ticket.update(
+          { status: TicketStatus.resolved },
+          { where: { companyId } },
+        );
+
         break;
       default:
         if (corporateSecretary.length === 0) {
