@@ -30,6 +30,17 @@ describe('TicketsController', () => {
   });
 
   describe('create', () => {
+    it('throws bad request exception for invalid ticket type', async () => {
+      const company = await Company.create({ name: 'test' });
+
+      await expect(
+        controller.create({
+          companyId: company.id,
+          type: 'invalidType' as TicketType,
+        }),
+      ).rejects.toEqual(new ConflictException(`Invalid ticket type`));
+    });
+
     describe('managementReport', () => {
       it('creates managementReport ticket', async () => {
         const company = await Company.create({ name: 'test' });
@@ -107,6 +118,31 @@ describe('TicketsController', () => {
         expect(ticket.status).toBe(TicketStatus.open);
       });
 
+      it('if the ticket same type of ticket already exist, throw conflict exception', async () => {
+        const company = await Company.create({ name: 'test' });
+        await User.create({
+          name: 'Test User',
+          role: UserRole.corporateSecretary,
+          companyId: company.id,
+        });
+
+        await controller.create({
+          companyId: company.id,
+          type: TicketType.registrationAddressChange,
+        });
+
+        await expect(
+          controller.create({
+            companyId: company.id,
+            type: TicketType.registrationAddressChange,
+          }),
+        ).rejects.toEqual(
+          new ConflictException(
+            `A ticket of type ${TicketType.registrationAddressChange} for company ID ${company.id} already exists and is not resolved.`,
+          ),
+        );
+      });
+
       it('if there are multiple secretaries, throw', async () => {
         const company = await Company.create({ name: 'test' });
         await User.create({
@@ -132,7 +168,7 @@ describe('TicketsController', () => {
         );
       });
 
-      it('if there is no secretary, throw', async () => {
+      it('if there is no secretary and no director, throw', async () => {
         const company = await Company.create({ name: 'test' });
 
         await expect(
@@ -142,7 +178,51 @@ describe('TicketsController', () => {
           }),
         ).rejects.toEqual(
           new ConflictException(
-            `Cannot find user with role corporateSecretary to create a ticket`,
+            `Cannot find user with role director or corporateSecretary to create a ticket`,
+          ),
+        );
+      });
+
+      it('if there is no secretary but director present then select a director', async () => {
+        const company = await Company.create({ name: 'test' });
+        const user = await User.create({
+          name: 'Test User',
+          role: UserRole.director,
+          companyId: company.id,
+        });
+
+        const ticket = await controller.create({
+          companyId: company.id,
+          type: TicketType.registrationAddressChange,
+        });
+
+        expect(ticket.category).toBe(TicketCategory.corporate);
+        expect(ticket.type).toBe(TicketType.registrationAddressChange);
+        expect(ticket.assigneeId).toBe(user.id);
+        expect(ticket.status).toBe(TicketStatus.open);
+      });
+
+      it('if there are multiple directors, throw', async () => {
+        const company = await Company.create({ name: 'test' });
+        await User.create({
+          name: 'Test User',
+          role: UserRole.director,
+          companyId: company.id,
+        });
+        await User.create({
+          name: 'Test User',
+          role: UserRole.director,
+          companyId: company.id,
+        });
+
+        await expect(
+          controller.create({
+            companyId: company.id,
+            type: TicketType.registrationAddressChange,
+          }),
+        ).rejects.toEqual(
+          new ConflictException(
+            `Multiple users with role director. Cannot create a ticket`,
           ),
         );
       });
