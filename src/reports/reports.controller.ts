@@ -16,7 +16,7 @@ export class ReportsController {
   }
 
   @Post()
-  @HttpCode(201)
+  @HttpCode(202)
   generate() {
     void this.reportsService.handleReportGeneration();
     return { message: 'started' };
