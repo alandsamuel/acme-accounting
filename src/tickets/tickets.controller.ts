@@ -1,4 +1,12 @@
-import { Body, ConflictException, Controller, Get, Post } from '@nestjs/common';
+import {
+  Body,
+  ConflictException,
+  Controller,
+  Get,
+  Post,
+  BadRequestException,
+} from '@nestjs/common';
+import { Op } from 'sequelize';
 import { Company } from '../../db/models/Company';
 import {
   Ticket,
@@ -32,33 +40,85 @@ export class TicketsController {
   @Post()
   async create(@Body() newTicketDto: newTicketDto) {
     const { type, companyId } = newTicketDto;
+    let category: TicketCategory;
+    let userRole: UserRole[];
 
-    const category =
-      type === TicketType.managementReport
-        ? TicketCategory.accounting
-        : TicketCategory.corporate;
+    const existingTicket = await Ticket.findOne({
+      where: { companyId, type, status: { [Op.ne]: TicketStatus.resolved } },
+    });
 
-    const userRole =
-      type === TicketType.managementReport
-        ? UserRole.accountant
-        : UserRole.corporateSecretary;
+    if (existingTicket?.type === TicketType.registrationAddressChange) {
+      throw new ConflictException(
+        `A ticket of type ${type} for company ID ${companyId} already exists and is not resolved.`,
+      );
+    }
+
+    switch (type) {
+      case TicketType.managementReport:
+        category = TicketCategory.accounting;
+        userRole = [UserRole.accountant];
+        break;
+      case TicketType.registrationAddressChange:
+        category = TicketCategory.corporate;
+        userRole = [UserRole.corporateSecretary, UserRole.director];
+        break;
+      default:
+        throw new BadRequestException(`Invalid ticket type`);
+    }
 
     const assignees = await User.findAll({
-      where: { companyId, role: userRole },
+      where: { companyId, role: { [Op.in]: userRole } },
       order: [['createdAt', 'DESC']],
     });
 
-    if (!assignees.length)
-      throw new ConflictException(
-        `Cannot find user with role ${userRole} to create a ticket`,
-      );
+    const accountant: User[] = [];
+    const corporateSecretary: User[] = [];
+    const director: User[] = [];
+    let assignee: User;
 
-    if (userRole === UserRole.corporateSecretary && assignees.length > 1)
-      throw new ConflictException(
-        `Multiple users with role ${userRole}. Cannot create a ticket`,
-      );
+    for (const assignee of assignees) {
+      if (assignee.role === UserRole.accountant) {
+        accountant.push(assignee);
+      }
+      if (assignee.role === UserRole.corporateSecretary) {
+        corporateSecretary.push(assignee);
+      }
+      if (assignee.role === UserRole.director) {
+        director.push(assignee);
+      }
+    }
 
-    const assignee = assignees[0];
+    switch (type) {
+      case TicketType.managementReport:
+        if (accountant.length === 0)
+          throw new ConflictException(
+            `Cannot find user with role ${UserRole.accountant.toString()} to create a ticket`,
+          );
+
+        assignee = accountant[0];
+        break;
+      default:
+        if (corporateSecretary.length === 0) {
+          if (director.length === 0)
+            throw new ConflictException(
+              `Cannot find user with role ${UserRole.director.toString()} or ${UserRole.corporateSecretary.toString()} to create a ticket`,
+            );
+          if (director.length > 1)
+            throw new ConflictException(
+              `Multiple users with role ${UserRole.director.toString()}. Cannot create a ticket`,
+            );
+          assignee = director[0];
+          break;
+        }
+
+        if (corporateSecretary.length > 1)
+          throw new ConflictException(
+            `Multiple users with role ${UserRole.corporateSecretary.toString()}. Cannot create a ticket`,
+          );
+
+        assignee = corporateSecretary[0];
+        break;
+    }
 
     const ticket = await Ticket.create({
       companyId,
