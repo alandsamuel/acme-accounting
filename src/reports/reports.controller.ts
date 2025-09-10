@@ -8,6 +8,7 @@ export class ReportsController {
   @Get()
   report() {
     return {
+      'prepare-data': this.reportsService.state('prepareData'),
       'accounts.csv': this.reportsService.state('accounts'),
       'yearly.csv': this.reportsService.state('yearly'),
       'fs.csv': this.reportsService.state('fs'),
@@ -15,11 +16,9 @@ export class ReportsController {
   }
 
   @Post()
-  @HttpCode(201)
+  @HttpCode(202)
   generate() {
-    this.reportsService.accounts();
-    this.reportsService.yearly();
-    this.reportsService.fs();
-    return { message: 'finished' };
+    void this.reportsService.handleReportGeneration();
+    return { message: 'started' };
   }
 }

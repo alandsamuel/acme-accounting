@@ -2,42 +2,76 @@ import { Injectable } from '@nestjs/common';
 import fs from 'fs';
 import path from 'path';
 import { performance } from 'perf_hooks';
+import csv from 'csv-parser';
 
 @Injectable()
 export class ReportsService {
   private states = {
+    prepareData: 'idle',
     accounts: 'idle',
     yearly: 'idle',
     fs: 'idle',
   };
 
   state(scope: string) {
-    return this.states[scope];
+    return this.states[scope] as string;
   }
 
-  accounts() {
-    this.states.accounts = 'starting';
+  async handleReportGeneration(): Promise<void> {
+    type Row = {
+      account: string;
+      debit?: string | number;
+      credit?: string | number;
+      date: string | Date;
+    };
+    this.states.prepareData = 'started';
     const start = performance.now();
     const tmpDir = 'tmp';
-    const outputFile = 'out/accounts.csv';
     const accountBalances: Record<string, number> = {};
-    fs.readdirSync(tmpDir).forEach((file) => {
-      if (file.endsWith('.csv')) {
-        const lines = fs
-          .readFileSync(path.join(tmpDir, file), 'utf-8')
-          .trim()
-          .split('\n');
-        for (const line of lines) {
-          const [, account, , debit, credit] = line.split(',');
-          if (!accountBalances[account]) {
-            accountBalances[account] = 0;
-          }
-          accountBalances[account] +=
-            parseFloat(String(debit || 0)) - parseFloat(String(credit || 0));
-        }
-      }
-    });
+    const cashByYear: Record<string, number> = {};
+    const files: string[] = fs
+      .readdirSync(tmpDir)
+      .filter((file) => file.endsWith('.csv'));
+
+    for (const file of files) {
+      await new Promise<void>((resolve) => {
+        fs.createReadStream(path.join(tmpDir, file))
+          .pipe(csv(['date', 'account', 'description', 'debit', 'credit']))
+          .on('data', (row: Row) => {
+            const { account, debit, credit, date } = row;
+            const year = new Date(date).getFullYear();
+            const debitValue = Number(debit ?? 0);
+            const creditValue = Number(credit ?? 0);
+
+            if (!accountBalances[account]) {
+              accountBalances[account] = 0;
+            }
+
+            if (!cashByYear[year]) {
+              cashByYear[year] = 0;
+            }
+
+            const balance = debitValue - creditValue;
+
+            accountBalances[account] += balance;
+            cashByYear[year] += balance;
+          })
+          .once('end', resolve);
+      });
+    }
+
+    this.states.prepareData = `finished in ${((performance.now() - start) / 1000).toFixed(2)}`;
+
+    this.generateAccountReport(accountBalances);
+    this.generateYearlyReport(cashByYear);
+    this.generateFinancialStatementReport(accountBalances);
+  }
+
+  generateAccountReport(accountBalances: Record<string, number>) {
+    this.states.accounts = 'started';
+    const start = performance.now();
     const output = ['Account,Balance'];
+    const outputFile = 'out/accounts.csv';
     for (const [account, balance] of Object.entries(accountBalances)) {
       output.push(`${account},${balance.toFixed(2)}`);
     }
@@ -45,45 +79,23 @@ export class ReportsService {
     this.states.accounts = `finished in ${((performance.now() - start) / 1000).toFixed(2)}`;
   }
 
-  yearly() {
-    this.states.yearly = 'starting';
+  generateYearlyReport(accountBalances: Record<string, number>) {
+    this.states.yearly = 'started';
     const start = performance.now();
-    const tmpDir = 'tmp';
     const outputFile = 'out/yearly.csv';
-    const cashByYear: Record<string, number> = {};
-    fs.readdirSync(tmpDir).forEach((file) => {
-      if (file.endsWith('.csv') && file !== 'yearly.csv') {
-        const lines = fs
-          .readFileSync(path.join(tmpDir, file), 'utf-8')
-          .trim()
-          .split('\n');
-        for (const line of lines) {
-          const [date, account, , debit, credit] = line.split(',');
-          if (account === 'Cash') {
-            const year = new Date(date).getFullYear();
-            if (!cashByYear[year]) {
-              cashByYear[year] = 0;
-            }
-            cashByYear[year] +=
-              parseFloat(String(debit || 0)) - parseFloat(String(credit || 0));
-          }
-        }
-      }
-    });
     const output = ['Financial Year,Cash Balance'];
-    Object.keys(cashByYear)
+    Object.keys(accountBalances)
       .sort()
       .forEach((year) => {
-        output.push(`${year},${cashByYear[year].toFixed(2)}`);
+        output.push(`${year},${accountBalances[year].toFixed(2)}`);
       });
     fs.writeFileSync(outputFile, output.join('\n'));
     this.states.yearly = `finished in ${((performance.now() - start) / 1000).toFixed(2)}`;
   }
 
-  fs() {
-    this.states.fs = 'starting';
+  generateFinancialStatementReport(accountBalances: Record<string, number>) {
+    this.states.fs = 'started';
     const start = performance.now();
-    const tmpDir = 'tmp';
     const outputFile = 'out/fs.csv';
     const categories = {
       'Income Statement': {
@@ -116,31 +128,6 @@ export class ReportsService {
         Equity: ['Common Stock', 'Retained Earnings'],
       },
     };
-    const balances: Record<string, number> = {};
-    for (const section of Object.values(categories)) {
-      for (const group of Object.values(section)) {
-        for (const account of group) {
-          balances[account] = 0;
-        }
-      }
-    }
-    fs.readdirSync(tmpDir).forEach((file) => {
-      if (file.endsWith('.csv') && file !== 'fs.csv') {
-        const lines = fs
-          .readFileSync(path.join(tmpDir, file), 'utf-8')
-          .trim()
-          .split('\n');
-
-        for (const line of lines) {
-          const [, account, , debit, credit] = line.split(',');
-
-          if (balances.hasOwnProperty(account)) {
-            balances[account] +=
-              parseFloat(String(debit || 0)) - parseFloat(String(credit || 0));
-          }
-        }
-      }
-    });
 
     const output: string[] = [];
     output.push('Basic Financial Statement');
@@ -149,12 +136,12 @@ export class ReportsService {
     let totalRevenue = 0;
     let totalExpenses = 0;
     for (const account of categories['Income Statement']['Revenues']) {
-      const value = balances[account] || 0;
+      const value = accountBalances[account] || 0;
       output.push(`${account},${value.toFixed(2)}`);
       totalRevenue += value;
     }
     for (const account of categories['Income Statement']['Expenses']) {
-      const value = balances[account] || 0;
+      const value = accountBalances[account] || 0;
       output.push(`${account},${value.toFixed(2)}`);
       totalExpenses += value;
     }
@@ -166,7 +153,7 @@ export class ReportsService {
     let totalEquity = 0;
     output.push('Assets');
     for (const account of categories['Balance Sheet']['Assets']) {
-      const value = balances[account] || 0;
+      const value = accountBalances[account] || 0;
       output.push(`${account},${value.toFixed(2)}`);
       totalAssets += value;
     }
@@ -174,7 +161,7 @@ export class ReportsService {
     output.push('');
     output.push('Liabilities');
     for (const account of categories['Balance Sheet']['Liabilities']) {
-      const value = balances[account] || 0;
+      const value = accountBalances[account] || 0;
       output.push(`${account},${value.toFixed(2)}`);
       totalLiabilities += value;
     }
@@ -182,7 +169,7 @@ export class ReportsService {
     output.push('');
     output.push('Equity');
     for (const account of categories['Balance Sheet']['Equity']) {
-      const value = balances[account] || 0;
+      const value = accountBalances[account] || 0;
       output.push(`${account},${value.toFixed(2)}`);
       totalEquity += value;
     }
