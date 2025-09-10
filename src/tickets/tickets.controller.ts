@@ -99,7 +99,6 @@ export class TicketsController {
         break;
       default:
         if (corporateSecretary.length === 0) {
-          // TODO : for registrationAddressChange ticket, if no corporateSecretary found, check the director role
           if (director.length === 0)
             throw new ConflictException(
               `Cannot find user with role ${UserRole.director.toString()} or ${UserRole.corporateSecretary.toString()} to create a ticket`,
